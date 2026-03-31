@@ -4,7 +4,7 @@
 
 Tour Ticket System is a monolithic Spring Boot project for scenic ticket reservation and verification.
 
-Current repository status: **Phase 2 - core business loop**.
+Current repository status: **Phase 3 - high concurrency stock control (Redis + Lua)**.
 
 Implemented in this phase:
 
@@ -16,10 +16,13 @@ Implemented in this phase:
 - My order list and detail query
 - Mock payment
 - Basic ticket verification
+- Redis stock key design and centralized key utility
+- Stock preload from MySQL to Redis
+- Lua atomic pre-check and pre-deduction before DB order creation
+- Redis rollback when DB order creation fails
 
 Not implemented in this phase:
 
-- Redis pre-deduction
 - Kafka async ordering
 - Redisson lock
 - Caffeine/Canal/Quartz advanced capabilities
@@ -97,6 +100,110 @@ Invoke-RestMethod -Method Get -Uri "http://localhost:8080/api/ticket/1" | Conver
 $createBody = @{ ticketId = 1; quantity = 1 } | ConvertTo-Json
 $createResp = Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/order/create" -Headers $headers -ContentType "application/json" -Body $createBody
 $orderNo = $createResp.data.orderNo
+```
+
+## Phase 3 Stock Control
+
+### Redis key design
+
+- `ticket:stock:{ticketId}`: string, current available stock
+- `ticket:order:user:{ticketId}`: set, user IDs that have consumed purchase qualification
+
+Key generation utility:
+
+- `src/main/java/com/shuxia/tourticketsystem/utils/RedisKeyUtil.java`
+
+Lua script location:
+
+- `src/main/resources/lua/order_precheck.lua`
+
+Lua return mapping:
+
+- `1` -> success
+- `0` -> Insufficient stock
+- `-1` -> Duplicate order not allowed
+- `-2` -> Stock not preloaded
+
+### Phase 3 APIs
+
+```text
+POST /api/stock/preload/all
+GET  /api/stock/{ticketId}
+POST /api/order/create   (already switched to Redis precheck -> DB)
+```
+
+### Verification flow (Phase 3)
+
+#### 1) Preload all stocks
+
+```powershell
+Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/stock/preload/all" | ConvertTo-Json -Depth 5
+```
+
+#### 2) Check Redis stock for one ticket
+
+```powershell
+Invoke-RestMethod -Method Get -Uri "http://localhost:8080/api/stock/1" | ConvertTo-Json -Depth 5
+```
+
+#### 3) Login and create order, then check stock again
+
+```powershell
+$loginBody = @{ username = "test"; password = "123456" } | ConvertTo-Json
+$loginResp = Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/auth/login" -ContentType "application/json" -Body $loginBody
+$token = $loginResp.data.token
+$headers = @{ Authorization = "Bearer $token" }
+
+$createBody = @{ ticketId = 1; quantity = 1 } | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/order/create" -Headers $headers -ContentType "application/json" -Body $createBody | ConvertTo-Json -Depth 5
+Invoke-RestMethod -Method Get -Uri "http://localhost:8080/api/stock/1" | ConvertTo-Json -Depth 5
+```
+
+#### 4) Duplicate order interception (same user + same ticket)
+
+```powershell
+Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/order/create" -Headers $headers -ContentType "application/json" -Body $createBody | ConvertTo-Json -Depth 5
+```
+
+Expected: fail with duplicate order message.
+
+#### 5) Insufficient stock interception
+
+```powershell
+$bigBody = @{ ticketId = 1; quantity = 99999 } | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/order/create" -Headers $headers -ContentType "application/json" -Body $bigBody | ConvertTo-Json -Depth 5
+```
+
+Expected: fail with insufficient stock message.
+
+#### 6) Rollback verification when DB creation fails
+
+Use this deterministic test path:
+
+1. Set MySQL stock to 0 for ticket 1.
+2. Manually set Redis stock for ticket 1 to 1 (simulate inconsistency).
+3. Call create order with quantity 1.
+4. Confirm request fails on DB deduction and Redis stock is rolled back to 1.
+
+Example SQL:
+
+```sql
+update ticket set available_stock = 0 where id = 1;
+```
+
+Example Redis:
+
+```powershell
+redis-cli set ticket:stock:1 1
+redis-cli del ticket:order:user:1
+```
+
+Create order and recheck stock:
+
+```powershell
+$rollbackBody = @{ ticketId = 1; quantity = 1 } | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/order/create" -Headers $headers -ContentType "application/json" -Body $rollbackBody | ConvertTo-Json -Depth 5
+Invoke-RestMethod -Method Get -Uri "http://localhost:8080/api/stock/1" | ConvertTo-Json -Depth 5
 ```
 
 ### 5) Query My Orders and Detail

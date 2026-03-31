@@ -1,6 +1,5 @@
 package com.shuxia.tourticketsystem.service.impl;
 
-import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.shuxia.tourticketsystem.dto.OrderCreateRequest;
 import com.shuxia.tourticketsystem.dto.OrderPayRequest;
 import com.shuxia.tourticketsystem.entity.Ticket;
@@ -10,6 +9,7 @@ import com.shuxia.tourticketsystem.exception.BizException;
 import com.shuxia.tourticketsystem.mapper.TicketMapper;
 import com.shuxia.tourticketsystem.mapper.TicketOrderMapper;
 import com.shuxia.tourticketsystem.service.OrderService;
+import com.shuxia.tourticketsystem.service.StockService;
 import com.shuxia.tourticketsystem.utils.OrderNoGenerator;
 import com.shuxia.tourticketsystem.vo.OrderVO;
 import java.math.BigDecimal;
@@ -25,10 +25,12 @@ public class OrderServiceImpl implements OrderService {
 
     private final TicketMapper ticketMapper;
     private final TicketOrderMapper ticketOrderMapper;
+    private final StockService stockService;
 
-    public OrderServiceImpl(TicketMapper ticketMapper, TicketOrderMapper ticketOrderMapper) {
+    public OrderServiceImpl(TicketMapper ticketMapper, TicketOrderMapper ticketOrderMapper, StockService stockService) {
         this.ticketMapper = ticketMapper;
         this.ticketOrderMapper = ticketOrderMapper;
+        this.stockService = stockService;
     }
 
     @Override
@@ -60,23 +62,32 @@ public class OrderServiceImpl implements OrderService {
             throw new BizException("Purchase limit exceeded");
         }
 
-        int updatedRows = ticketMapper.deductStock(ticket.getId(), request.getQuantity());
-        if (updatedRows <= 0) {
-            throw new BizException("Insufficient stock");
-        }
+        stockService.preDeductStock(ticket.getId(), userId, request.getQuantity());
+        try {
+            int updatedRows = ticketMapper.deductStock(ticket.getId(), request.getQuantity());
+            if (updatedRows <= 0) {
+                throw new BizException("Insufficient stock");
+            }
 
-        TicketOrder order = new TicketOrder();
-        order.setOrderNo(OrderNoGenerator.generate());
-        order.setUserId(userId);
-        order.setTicketId(ticket.getId());
-        order.setQuantity(request.getQuantity());
-        order.setTotalAmount(ticket.getPrice().multiply(BigDecimal.valueOf(request.getQuantity())));
-        order.setStatus(OrderStatusEnum.PENDING_PAYMENT.name());
-        order.setVersion(0);
-        order.setCreateTime(now);
-        order.setUpdateTime(now);
-        ticketOrderMapper.insert(order);
-        return toVO(order);
+            TicketOrder order = new TicketOrder();
+            order.setOrderNo(OrderNoGenerator.generate());
+            order.setUserId(userId);
+            order.setTicketId(ticket.getId());
+            order.setQuantity(request.getQuantity());
+            order.setTotalAmount(ticket.getPrice().multiply(BigDecimal.valueOf(request.getQuantity())));
+            order.setStatus(OrderStatusEnum.PENDING_PAYMENT.name());
+            order.setVersion(0);
+            order.setCreateTime(now);
+            order.setUpdateTime(now);
+            ticketOrderMapper.insert(order);
+            return toVO(order);
+        } catch (Exception ex) {
+            stockService.rollbackPreDeduct(ticket.getId(), userId, request.getQuantity());
+            if (ex instanceof BizException) {
+                throw (BizException) ex;
+            }
+            throw new BizException("Order creation failed");
+        }
     }
 
     @Override
