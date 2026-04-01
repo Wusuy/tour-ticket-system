@@ -70,6 +70,7 @@ CREATE TABLE ticket_order (
   update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   UNIQUE KEY uk_request_id (request_id),
   UNIQUE KEY uk_order_no (order_no),
+  KEY idx_order_status_create_time (status, create_time),
   KEY idx_order_user_id (user_id),
   KEY idx_order_ticket_id (ticket_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -83,6 +84,7 @@ CREATE TABLE ticket_verify_record (
   verify_channel VARCHAR(32) NOT NULL,
   remark VARCHAR(255) DEFAULT NULL,
   create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uk_verify_order_no (order_no),
   KEY idx_verify_order_no (order_no),
   KEY idx_verify_order_id (order_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

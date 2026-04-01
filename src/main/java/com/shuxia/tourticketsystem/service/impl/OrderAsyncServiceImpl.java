@@ -1,10 +1,12 @@
 package com.shuxia.tourticketsystem.service.impl;
 
 import com.shuxia.tourticketsystem.entity.TicketOrder;
+import com.shuxia.tourticketsystem.entity.Ticket;
 import com.shuxia.tourticketsystem.enums.OrderStatusEnum;
 import com.shuxia.tourticketsystem.mapper.TicketMapper;
 import com.shuxia.tourticketsystem.mapper.TicketOrderMapper;
 import com.shuxia.tourticketsystem.mq.message.OrderCreateMessage;
+import com.shuxia.tourticketsystem.service.CacheService;
 import com.shuxia.tourticketsystem.service.OrderAsyncService;
 import com.shuxia.tourticketsystem.service.StockService;
 import java.time.LocalDateTime;
@@ -22,11 +24,16 @@ public class OrderAsyncServiceImpl implements OrderAsyncService {
     private final TicketMapper ticketMapper;
     private final TicketOrderMapper ticketOrderMapper;
     private final StockService stockService;
+    private final CacheService cacheService;
 
-    public OrderAsyncServiceImpl(TicketMapper ticketMapper, TicketOrderMapper ticketOrderMapper, StockService stockService) {
+    public OrderAsyncServiceImpl(TicketMapper ticketMapper,
+                                 TicketOrderMapper ticketOrderMapper,
+                                 StockService stockService,
+                                 CacheService cacheService) {
         this.ticketMapper = ticketMapper;
         this.ticketOrderMapper = ticketOrderMapper;
         this.stockService = stockService;
+        this.cacheService = cacheService;
     }
 
     @Override
@@ -62,6 +69,8 @@ public class OrderAsyncServiceImpl implements OrderAsyncService {
             order.setCreateTime(message.getCreateTime() == null ? LocalDateTime.now() : message.getCreateTime());
             order.setUpdateTime(LocalDateTime.now());
             ticketOrderMapper.insert(order);
+            Ticket ticket = ticketMapper.selectById(message.getTicketId());
+            cacheService.invalidateTicketCache(message.getTicketId(), ticket == null ? null : ticket.getScenicId());
         } catch (DuplicateKeyException ex) {
             // Rollback DB deduction in rare duplicate race and let consumer treat it as idempotent.
             throw ex;

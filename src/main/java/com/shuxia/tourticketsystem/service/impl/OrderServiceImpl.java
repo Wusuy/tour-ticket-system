@@ -123,7 +123,7 @@ public class OrderServiceImpl implements OrderService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public OrderVO payOrder(Long userId, OrderPayRequest request) {
-        TicketOrder order = ticketOrderMapper.selectByOrderNoForUpdate(request.getOrderNo());
+        TicketOrder order = ticketOrderMapper.selectByOrderNo(request.getOrderNo());
         if (order == null) {
             throw new BizException(404, "Order not found");
         }
@@ -131,13 +131,25 @@ public class OrderServiceImpl implements OrderService {
             throw new BizException(403, "You can only pay your own orders");
         }
         if (!OrderStatusEnum.PENDING_PAYMENT.name().equals(order.getStatus())) {
+            if (OrderStatusEnum.CLOSED.name().equals(order.getStatus())) {
+                throw new BizException("Closed order cannot be paid");
+            }
             throw new BizException("Only pending payment orders can be paid");
         }
+
         LocalDateTime now = LocalDateTime.now();
+        int updated = ticketOrderMapper.transitionToPaid(
+                order.getId(),
+                OrderStatusEnum.PENDING_PAYMENT.name(),
+                OrderStatusEnum.PAID.name(),
+                now,
+                order.getVersion()
+        );
+        if (updated <= 0) {
+            throw new BizException("Order status changed, please retry");
+        }
         order.setStatus(OrderStatusEnum.PAID.name());
         order.setPayTime(now);
-        order.setUpdateTime(now);
-        ticketOrderMapper.updateById(order);
         return toVO(order);
     }
 

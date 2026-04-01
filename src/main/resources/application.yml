@@ -39,5 +39,9 @@ mybatis-plus:
 
 jwt:
   secret: tour-ticket-system-phase2-secret-key-must-be-long-enough
-  expire-seconds: 7200
+  expire-seconds: 72000
+
+order:
+  timeout-minutes: 1
+  timeout-scan-interval-ms: 60000
 
