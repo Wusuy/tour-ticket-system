@@ -11,6 +11,7 @@ public class TicketOrder {
 
     @TableId(type = IdType.AUTO)
     private Long id;
+    private String requestId;
     private String orderNo;
     private Long userId;
     private Long ticketId;
@@ -32,6 +33,14 @@ public class TicketOrder {
 
     public void setId(Long id) {
         this.id = id;
+    }
+
+    public String getRequestId() {
+        return requestId;
+    }
+
+    public void setRequestId(String requestId) {
+        this.requestId = requestId;
     }
 
     public String getOrderNo() {

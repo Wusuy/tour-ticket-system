@@ -53,6 +53,7 @@ CREATE TABLE ticket (
 
 CREATE TABLE ticket_order (
   id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  request_id VARCHAR(64) NOT NULL,
   order_no VARCHAR(64) NOT NULL,
   user_id BIGINT NOT NULL,
   ticket_id BIGINT NOT NULL,
@@ -67,6 +68,7 @@ CREATE TABLE ticket_order (
   remark VARCHAR(255) DEFAULT NULL,
   create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uk_request_id (request_id),
   UNIQUE KEY uk_order_no (order_no),
   KEY idx_order_user_id (user_id),
   KEY idx_order_ticket_id (ticket_id)

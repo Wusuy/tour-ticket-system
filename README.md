@@ -4,7 +4,7 @@
 
 Tour Ticket System is a monolithic Spring Boot project for scenic ticket reservation and verification.
 
-Current repository status: **Phase 3 - high concurrency stock control (Redis + Lua)**.
+Current repository status: **Phase 4 - async order creation with Kafka and compensation**.
 
 Implemented in this phase:
 
@@ -20,12 +20,56 @@ Implemented in this phase:
 - Stock preload from MySQL to Redis
 - Lua atomic pre-check and pre-deduction before DB order creation
 - Redis rollback when DB order creation fails
+- Kafka async order creation message flow
+- Producer send-failure compensation
+- Consumer DB-failure compensation
+- Consumer idempotency by requestId and orderNo
 
 Not implemented in this phase:
 
-- Kafka async ordering
 - Redisson lock
 - Caffeine/Canal/Quartz advanced capabilities
+
+## Phase 4 Kafka Design
+
+- Topic: `order-create-topic`
+- Topic constant: `src/main/java/com/shuxia/tourticketsystem/constant/KafkaTopicConstants.java`
+
+### OrderCreateMessage fields
+
+- `requestId` (unique, idempotency key)
+- `orderNo` (business order number)
+- `userId`
+- `ticketId`
+- `quantity`
+- `totalAmount`
+- `createTime`
+
+### /api/order/create new semantics
+
+`POST /api/order/create` now means:
+
+1. Redis pre-check and pre-deduction succeeds
+2. Order message is sent to Kafka
+3. Interface returns quickly with `PROCESSING`
+4. Consumer creates final order and deducts DB stock asynchronously
+
+Example response data fields:
+
+- `orderNo`
+- `ticketId`
+- `quantity`
+- `totalAmount`
+- `status=PROCESSING`
+- `message=Order accepted and processing`
+
+Final order status should be checked by `GET /api/order/{orderNo}`.
+
+### Compensation strategy
+
+- Send failure: rollback Redis stock and user marker immediately
+- Consumer DB failure: rollback Redis stock and user marker in consumer flow
+- Rollback idempotency: requestId-based compensation marker in Redis
 
 ## Tech Stack
 
@@ -158,6 +202,50 @@ $createBody = @{ ticketId = 1; quantity = 1 } | ConvertTo-Json
 Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/order/create" -Headers $headers -ContentType "application/json" -Body $createBody | ConvertTo-Json -Depth 5
 Invoke-RestMethod -Method Get -Uri "http://localhost:8080/api/stock/1" | ConvertTo-Json -Depth 5
 ```
+
+## Phase 4 Async Verification
+
+### 1) Start dependencies (Redis + Kafka)
+
+```powershell
+docker compose up -d
+```
+
+### 2) Preload stock and place order
+
+```powershell
+Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/stock/preload/all" | ConvertTo-Json -Depth 5
+$createBody = @{ ticketId = 1; quantity = 1 } | ConvertTo-Json
+$createResp = Invoke-RestMethod -Method Post -Uri "http://localhost:8080/api/order/create" -Headers $headers -ContentType "application/json" -Body $createBody
+$orderNo = $createResp.data.orderNo
+$createResp | ConvertTo-Json -Depth 5
+```
+
+Expected: immediate `PROCESSING` response.
+
+### 3) Query final order result
+
+```powershell
+Invoke-RestMethod -Method Get -Uri "http://localhost:8080/api/order/$orderNo" -Headers $headers | ConvertTo-Json -Depth 5
+```
+
+Expected: once consumed, order exists with `PENDING_PAYMENT`.
+
+### 4) Verify idempotent consumption
+
+Resend same message key/payload in Kafka (same `requestId`/`orderNo`) and confirm only one DB record exists.
+
+### 5) Verify send failure compensation
+
+Stop Kafka broker, place order, and confirm API fails and Redis stock is restored:
+
+```powershell
+Invoke-RestMethod -Method Get -Uri "http://localhost:8080/api/stock/1" | ConvertTo-Json -Depth 5
+```
+
+### 6) Verify consumer DB failure compensation
+
+Create a temporary Redis/DB stock mismatch (Redis has stock, DB has 0), send order, then confirm Redis stock is rolled back after consumer failure handling.
 
 #### 4) Duplicate order interception (same user + same ticket)
 

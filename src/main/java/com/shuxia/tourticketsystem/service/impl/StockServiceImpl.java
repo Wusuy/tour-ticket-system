@@ -10,6 +10,7 @@ import com.shuxia.tourticketsystem.vo.StockInfoVO;
 import com.shuxia.tourticketsystem.vo.StockPreloadVO;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
@@ -88,6 +89,23 @@ public class StockServiceImpl implements StockService {
 
     @Override
     public void rollbackPreDeduct(Long ticketId, Long userId, Integer quantity) {
+        doRollback(ticketId, userId, quantity);
+    }
+
+    @Override
+    public void rollbackPreDeduct(Long ticketId, Long userId, Integer quantity, String requestId) {
+        if (requestId == null || requestId.isBlank()) {
+            doRollback(ticketId, userId, quantity);
+            return;
+        }
+        String compensatedKey = RedisKeyUtil.orderCompensatedKey(requestId);
+        Boolean firstCompensation = stringRedisTemplate.opsForValue().setIfAbsent(compensatedKey, "1", 1, TimeUnit.DAYS);
+        if (Boolean.TRUE.equals(firstCompensation)) {
+            doRollback(ticketId, userId, quantity);
+        }
+    }
+
+    private void doRollback(Long ticketId, Long userId, Integer quantity) {
         String stockKey = RedisKeyUtil.ticketStockKey(ticketId);
         String userOrderKey = RedisKeyUtil.ticketOrderUserKey(ticketId);
         stringRedisTemplate.opsForValue().increment(stockKey, quantity.longValue());

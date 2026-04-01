@@ -11,6 +11,9 @@ public interface TicketOrderMapper extends BaseMapper<TicketOrder> {
     @Select("select * from ticket_order where order_no = #{orderNo} limit 1")
     TicketOrder selectByOrderNo(@Param("orderNo") String orderNo);
 
+    @Select("select * from ticket_order where request_id = #{requestId} limit 1")
+    TicketOrder selectByRequestId(@Param("requestId") String requestId);
+
     @Select("select * from ticket_order where order_no = #{orderNo} limit 1 for update")
     TicketOrder selectByOrderNoForUpdate(@Param("orderNo") String orderNo);
 

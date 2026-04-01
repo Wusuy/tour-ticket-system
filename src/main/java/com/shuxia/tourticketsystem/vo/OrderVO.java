@@ -10,6 +10,7 @@ public class OrderVO {
     private Integer quantity;
     private BigDecimal totalAmount;
     private String status;
+    private String message;
     private LocalDateTime payTime;
     private LocalDateTime verifyTime;
     private LocalDateTime createTime;
@@ -52,6 +53,14 @@ public class OrderVO {
 
     public void setStatus(String status) {
         this.status = status;
+    }
+
+    public String getMessage() {
+        return message;
+    }
+
+    public void setMessage(String message) {
+        this.message = message;
     }
 
     public LocalDateTime getPayTime() {

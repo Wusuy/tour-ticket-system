@@ -12,5 +12,7 @@ public interface StockService {
     void preDeductStock(Long ticketId, Long userId, Integer quantity);
 
     void rollbackPreDeduct(Long ticketId, Long userId, Integer quantity);
+
+    void rollbackPreDeduct(Long ticketId, Long userId, Integer quantity, String requestId);
 }
 

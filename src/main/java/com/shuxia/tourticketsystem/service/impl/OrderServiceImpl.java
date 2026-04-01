@@ -8,6 +8,8 @@ import com.shuxia.tourticketsystem.enums.OrderStatusEnum;
 import com.shuxia.tourticketsystem.exception.BizException;
 import com.shuxia.tourticketsystem.mapper.TicketMapper;
 import com.shuxia.tourticketsystem.mapper.TicketOrderMapper;
+import com.shuxia.tourticketsystem.mq.message.OrderCreateMessage;
+import com.shuxia.tourticketsystem.mq.producer.OrderProducer;
 import com.shuxia.tourticketsystem.service.OrderService;
 import com.shuxia.tourticketsystem.service.StockService;
 import com.shuxia.tourticketsystem.utils.OrderNoGenerator;
@@ -16,6 +18,7 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -26,15 +29,19 @@ public class OrderServiceImpl implements OrderService {
     private final TicketMapper ticketMapper;
     private final TicketOrderMapper ticketOrderMapper;
     private final StockService stockService;
+    private final OrderProducer orderProducer;
 
-    public OrderServiceImpl(TicketMapper ticketMapper, TicketOrderMapper ticketOrderMapper, StockService stockService) {
+    public OrderServiceImpl(TicketMapper ticketMapper,
+                            TicketOrderMapper ticketOrderMapper,
+                            StockService stockService,
+                            OrderProducer orderProducer) {
         this.ticketMapper = ticketMapper;
         this.ticketOrderMapper = ticketOrderMapper;
         this.stockService = stockService;
+        this.orderProducer = orderProducer;
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
     public OrderVO createOrder(Long userId, OrderCreateRequest request) {
         if (request.getQuantity() == null || request.getQuantity() <= 0) {
             throw new BizException("quantity must be greater than 0");
@@ -62,31 +69,37 @@ public class OrderServiceImpl implements OrderService {
             throw new BizException("Purchase limit exceeded");
         }
 
+        String requestId = UUID.randomUUID().toString().replace("-", "");
+        String orderNo = OrderNoGenerator.generate();
+        BigDecimal totalAmount = ticket.getPrice().multiply(BigDecimal.valueOf(request.getQuantity()));
+
         stockService.preDeductStock(ticket.getId(), userId, request.getQuantity());
         try {
-            int updatedRows = ticketMapper.deductStock(ticket.getId(), request.getQuantity());
-            if (updatedRows <= 0) {
-                throw new BizException("Insufficient stock");
-            }
+            OrderCreateMessage message = new OrderCreateMessage();
+            message.setRequestId(requestId);
+            message.setOrderNo(orderNo);
+            message.setUserId(userId);
+            message.setTicketId(ticket.getId());
+            message.setQuantity(request.getQuantity());
+            message.setTotalAmount(totalAmount);
+            message.setCreateTime(now);
+            orderProducer.sendOrderCreateMessage(message);
 
-            TicketOrder order = new TicketOrder();
-            order.setOrderNo(OrderNoGenerator.generate());
-            order.setUserId(userId);
-            order.setTicketId(ticket.getId());
-            order.setQuantity(request.getQuantity());
-            order.setTotalAmount(ticket.getPrice().multiply(BigDecimal.valueOf(request.getQuantity())));
-            order.setStatus(OrderStatusEnum.PENDING_PAYMENT.name());
-            order.setVersion(0);
-            order.setCreateTime(now);
-            order.setUpdateTime(now);
-            ticketOrderMapper.insert(order);
-            return toVO(order);
+            OrderVO response = new OrderVO();
+            response.setOrderNo(orderNo);
+            response.setTicketId(ticket.getId());
+            response.setQuantity(request.getQuantity());
+            response.setTotalAmount(totalAmount);
+            response.setStatus("PROCESSING");
+            response.setMessage("Order accepted and processing");
+            response.setCreateTime(now);
+            return response;
         } catch (Exception ex) {
-            stockService.rollbackPreDeduct(ticket.getId(), userId, request.getQuantity());
+            stockService.rollbackPreDeduct(ticket.getId(), userId, request.getQuantity(), requestId);
             if (ex instanceof BizException) {
                 throw (BizException) ex;
             }
-            throw new BizException("Order creation failed");
+            throw new BizException("Order request failed");
         }
     }
 
@@ -99,7 +112,7 @@ public class OrderServiceImpl implements OrderService {
     public OrderVO getOrderDetail(Long userId, String orderNo) {
         TicketOrder order = ticketOrderMapper.selectByOrderNo(orderNo);
         if (order == null) {
-            throw new BizException(404, "Order not found");
+            throw new BizException(404, "Order not found or still processing");
         }
         if (!Objects.equals(order.getUserId(), userId)) {
             throw new BizException(403, "You can only view your own orders");
